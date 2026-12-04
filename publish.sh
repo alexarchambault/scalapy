@@ -12,5 +12,5 @@ export GPG_TTY=/dev/ttys000
 
 cp publishing-setup/credentials.sbt credentials.sbt
 
-sbt publishSignedAll sonatypeBundleRelease
+sbt publishSignedAll sonaRelease
 

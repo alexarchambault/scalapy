@@ -4,9 +4,11 @@ ThisBuild / pomIncludeRepository := { _ => false }
 
 ThisBuild / Test / publishArtifact := false
 
-ThisBuild / publishTo := sonatypePublishToBundle.value
-
-ThisBuild / sonatypeCredentialHost := "s01.oss.sonatype.org"
+ThisBuild / publishTo := {
+  val centralSnapshots = "https://central.sonatype.com/repository/maven-snapshots/"
+  if (isSnapshot.value) Some("central-snapshots" at centralSnapshots)
+  else localStaging.value
+}
 
 ThisBuild / pomExtra :=
   <url>https://github.com/scalapy/scalapy</url>
