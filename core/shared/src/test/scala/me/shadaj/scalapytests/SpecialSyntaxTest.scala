@@ -2,16 +2,13 @@ package me.shadaj.scalapytests
 
 import me.shadaj.scalapy.py._
 
-import me.shadaj.scalapy.interpreter
-
 import org.scalatest.funsuite.AnyFunSuite
 
 class SpecialSyntaxTest extends AnyFunSuite {
   test("Can use with statement with file object") {
     local {
-      val opened = if (interpreter.Platform.isNative) {
-        Dynamic.global.open("./README.md", "r")
-      } else Dynamic.global.open("../../README.md", "r")
+      // a file that exists whatever the working directory: the source of Python's os module
+      val opened = Dynamic.global.open(module("os").__file__, "r")
       `with`(opened) { file =>
         assert(file.as[Dynamic].encoding.as[String] == "UTF-8")
       }

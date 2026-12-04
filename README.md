@@ -1,8 +1,8 @@
 <p align="center"><img width="800" src="https://github.com/scalapy/scalapy/raw/main/logo.png"/></p>
 <p align="center"><i>Use the world of Python from the comfort of Scala!</i></p>
 <p align="center">
-  <a href="https://github.com/scalapy/scalapy/actions/workflows/sbt.yml">
-    <img src="https://github.com/scalapy/scalapy/actions/workflows/sbt.yml/badge.svg"/>
+  <a href="https://github.com/scalapy/scalapy/actions/workflows/ci.yml">
+    <img src="https://github.com/scalapy/scalapy/actions/workflows/ci.yml/badge.svg"/>
   </a>
   <a href="https://mvnrepository.com/artifact/dev.scalapy/scalapy-core">
     <img src="https://img.shields.io/maven-central/v/dev.scalapy/scalapy-core_2.13"/>
@@ -17,7 +17,7 @@ ScalaPy allows you to use any Python library from your Scala code with an intuit
 # Get Started at [scalapy.dev](https://scalapy.dev)
 
 ## Building
-To run the unit tests for ScalaPy, run `sbt coreJVM/test`. To run unit tests for Scala Native, run `sbt coreNative/test`.
+ScalaPy is built with [Mill](https://mill-build.org). To run the unit tests for ScalaPy on the JVM, run `./mill 'core.jvm.__.test'`. To run unit tests for Scala Native, run `./mill 'core.native.__.test'`. Both need `python3-config` on the `PATH`.
 
 ## Static Facades
 + NumPy: https://github.com/shadaj/scalapy-numpy

@@ -1,0 +1,338 @@
+//| mill-version: 1.4.1
+//| mill-jvm-version: 17
+package build
+
+import mill.*
+import mill.api.BuildCtx
+import mill.javalib.publish.*
+import mill.scalalib.*
+import mill.scalanativelib.*
+import mill.scalanativelib.api.ReleaseMode
+import mill.util.VcsVersion
+
+object Versions {
+  def scala212 = "2.12.21"
+  def scala213 = "2.13.18"
+  def scala3 = "3.3.9"
+  def scalas = Seq(scala212, scala213, scala3)
+
+  def scalaNative = "0.5.13"
+}
+
+object Deps {
+  def collectionCompat = mvn"org.scala-lang.modules::scala-collection-compat::2.14.0"
+  def jna = mvn"net.java.dev.jna:jna:5.19.1"
+  def mdoc = mvn"org.scalameta::mdoc:2.10.0"
+  def scalatest = mvn"org.scalatest::scalatest::3.2.20"
+  def scalaReflect(sv: String) = mvn"org.scala-lang:scala-reflect:$sv"
+}
+
+/** Python linker flags, from `python3-config`, used to link against libpython */
+def pythonLdFlags = Task.Input {
+  val withoutEmbed = os.proc("python3-config", "--ldflags").call().out.trim()
+  val flags =
+    if (withoutEmbed.contains("-lpython")) withoutEmbed
+    else os.proc("python3-config", "--ldflags", "--embed").call().out.trim()
+  flags.split("\\s+").toSeq.filter(_.nonEmpty)
+}
+
+/** Directory containing libpython, passed to JNA on the JVM */
+def pythonLibsDir = Task {
+  pythonLdFlags()
+    .find(_.startsWith("-L"))
+    .map(_.stripPrefix("-L"))
+    .getOrElse(sys.error("No -L flag in python3-config --ldflags output"))
+}
+
+trait ScalaPyPublishModule extends PublishModule {
+  def publishVersion = Task {
+    VcsVersion.vcsState().format(countSep = "+", revHashDigits = 8)
+  }
+  def pomSettings = PomSettings(
+    description = "Use Python libraries from Scala",
+    organization = "dev.scalapy",
+    url = "https://github.com/scalapy/scalapy",
+    licenses = Seq(License.MIT),
+    versionControl = VersionControl.github("scalapy", "scalapy"),
+    developers = Seq(Developer("shadaj", "Shadaj Laddad", "http://shadaj.me"))
+  )
+}
+
+/** Source directories for a given Scala version, as sbt would pick them */
+def versionSpecificDirs(base: os.Path, scalaVersion: String): Seq[os.Path] = {
+  val isScala2 = scalaVersion.startsWith("2.")
+  val isScala212 = scalaVersion.startsWith("2.12.")
+  Seq(
+    base / "scala",
+    base / (if (isScala2) "scala-2" else "scala-3"),
+    base / (if (isScala212) "scala-2.11_2.12" else "scala-2.13")
+  ).filter(os.isDir)
+}
+
+trait ScalaPyModule extends CrossScalaModule {
+  def isScala2 = Task(crossScalaVersion.startsWith("2."))
+}
+
+/** Scala Native module linking against libpython */
+trait LinksPython extends ScalaNativeModule {
+  def nativeLinkingOptions = Task(super.nativeLinkingOptions() ++ pythonLdFlags())
+}
+
+// Macros
+
+trait MacrosModule extends ScalaPyModule with ScalaPyPublishModule {
+  def moduleDir = BuildCtx.workspaceRoot / "coreMacros"
+  def artifactName = "scalapy-macros"
+  def sources = Task.Sources(
+    versionSpecificDirs(moduleDir / "src" / "main", crossScalaVersion)*
+  )
+  def mvnDeps = Task {
+    super.mvnDeps() ++
+      (if (isScala2()) Seq(Deps.scalaReflect(scalaVersion())) else Nil)
+  }
+}
+
+object macros extends Module {
+  object jvm extends Cross[Jvm](Versions.scalas)
+  trait Jvm extends MacrosModule
+
+  object native extends Cross[Native](Versions.scalas)
+  trait Native extends MacrosModule with ScalaNativeModule {
+    def scalaNativeVersion = Versions.scalaNative
+  }
+}
+
+// Core
+
+trait CoreModule extends ScalaPyModule with ScalaPyPublishModule {
+  def platform: String
+  def coreDir = BuildCtx.workspaceRoot / "core"
+  def moduleDir = coreDir / platform
+  def artifactName = "scalapy-core"
+
+  def sources = Task.Sources(
+    (versionSpecificDirs(coreDir / "shared" / "src" / "main", crossScalaVersion) ++
+      versionSpecificDirs(coreDir / platform / "src" / "main", crossScalaVersion))*
+  )
+
+  def generatedSources = Task {
+    for ((name, content) <- CodeGen.all)
+      os.write(Task.dest / s"$name.scala", content)
+    Seq(PathRef(Task.dest))
+  }
+
+  def mvnDeps = Task {
+    super.mvnDeps() ++
+      Seq(Deps.collectionCompat) ++
+      (if (isScala2()) Seq(Deps.scalaReflect(scalaVersion())) else Nil)
+  }
+
+  trait CoreTests extends ScalaTests with TestModule.ScalaTest {
+    def sources = Task.Sources(
+      (versionSpecificDirs(coreDir / "shared" / "src" / "test", crossScalaVersion) ++
+        versionSpecificDirs(coreDir / platform / "src" / "test", crossScalaVersion))*
+    )
+    def mvnDeps = super.mvnDeps() ++ Seq(Deps.scalatest)
+  }
+}
+
+object core extends Module {
+  object jvm extends Cross[Jvm](Versions.scalas)
+  trait Jvm extends CoreModule {
+    def platform = "jvm"
+    def moduleDeps = Seq(macros.jvm())
+    def mvnDeps = super.mvnDeps() ++ Seq(Deps.jna)
+
+    // Shared sources whose name contains "Native" are Scala Native only
+    def allSourceFiles = Task {
+      super.allSourceFiles().filterNot(_.path.last.contains("Native"))
+    }
+
+    object test extends CoreTests {
+      def forkArgs = Task {
+        super.forkArgs() ++ Seq(s"-Djna.library.path=${pythonLibsDir()}")
+      }
+    }
+  }
+
+  object native extends Cross[Native](Versions.scalas)
+  trait Native extends CoreModule with LinksPython {
+    def platform = "native"
+    def scalaNativeVersion = Versions.scalaNative
+    def moduleDeps = Seq(macros.native())
+    def nativeLinkStubs = true
+
+    object test extends CoreTests with ScalaNativeTests with LinksPython {
+      def nativeLinkStubs = true
+    }
+  }
+}
+
+// Benchmarks
+
+/** Main class of the benchmarks, picked with the `SCALAPY_BENCH_MAIN` environment variable */
+def benchMainClass = Task.Input(Task.env.get("SCALAPY_BENCH_MAIN").filter(_.nonEmpty))
+
+trait BenchModule extends ScalaModule {
+  def moduleDir = BuildCtx.workspaceRoot / "bench"
+  def scalaVersion = Versions.scala213
+  def sources = Task.Sources(moduleDir / "src" / "main" / "scala")
+  def mainClass = Task(benchMainClass())
+}
+
+object bench extends Module {
+  object jvm extends BenchModule {
+    def moduleDeps = Seq(core.jvm(Versions.scala213))
+    def forkArgs = Task {
+      super.forkArgs() ++ Seq(s"-Djna.library.path=${pythonLibsDir()}")
+    }
+  }
+  object native extends BenchModule with LinksPython {
+    def scalaNativeVersion = Versions.scalaNative
+    def moduleDeps = Seq(core.native(Versions.scala213))
+    def releaseMode = ReleaseMode.ReleaseFast
+  }
+}
+
+// Facade generator
+
+object facadeGen extends ScalaModule {
+  def scalaVersion = Versions.scala213
+  def sources = Task.Sources(moduleDir / "src" / "main" / "scala")
+  def moduleDeps = Seq(core.jvm(Versions.scala213))
+  def forkArgs = Task {
+    super.forkArgs() ++ Seq(s"-Djna.library.path=${pythonLibsDir()}")
+  }
+  def forkWorkingDir = moduleDir
+}
+
+// Documentation
+
+object docs extends ScalaModule {
+  def scalaVersion = Versions.scala213
+  def moduleDeps = Seq(core.jvm(Versions.scala213))
+  def mvnDeps = Seq(Deps.mdoc)
+
+  /** Markdown sources of the documentation */
+  def mdocSources = Task.Source(moduleDir)
+
+  /** Runs mdoc on the files under docs/, output to out/docs/mdoc.dest/mdoc, which the website reads */
+  def mdoc = Task {
+    val in = mdocSources().path
+    val classPath = (localClasspath() ++ transitiveLocalClasspath() ++ resolvedMvnDeps())
+      .map(_.path)
+      .filter(os.exists)
+    mill.util.Jvm.callProcess(
+      mainClass = "mdoc.Main",
+      classPath = classPath,
+      jvmArgs = Seq(s"-Djna.library.path=${pythonLibsDir()}"),
+      mainArgs = Seq(
+        "--in",
+        in.toString,
+        "--out",
+        (Task.dest / "mdoc").toString,
+        "--classpath",
+        classPath.mkString(java.io.File.pathSeparator)
+      ),
+      stdin = os.Inherit,
+      stdout = os.Inherit
+    )
+    PathRef(Task.dest / "mdoc")
+  }
+
+  /** Runs mdoc, then builds the website under website/build */
+  def docusaurusCreateSite() = Task.Command {
+    mdoc()
+    val website = BuildCtx.workspaceRoot / "website"
+    os.proc("yarn", "install").call(cwd = website, stdout = os.Inherit)
+    os.proc("yarn", "run", "build").call(cwd = website, stdout = os.Inherit)
+    website / "build"
+  }
+}
+
+/** Sources generated for the core module */
+object CodeGen {
+  private def tps(n: Int) = (1 to n).map(t => s"T$t").mkString(", ")
+
+  def tupleReaders: String = {
+    val methods = (2 to 22).map { n =>
+      val tupleElements = (1 to n).map(t => s"r$t.read(orArr(${t - 1}))").mkString(", ")
+      s"""implicit def tuple${n}Reader[${tps(n)}](implicit ${(1 to n).map(t => s"r$t: Reader[T$t]").mkString(", ")}): Reader[(${tps(n)})] = {
+         |  new Reader[(${tps(n)})] {
+         |    override def read(or: PyValue) = {
+         |      val orArr = or.getTuple
+         |      ($tupleElements)
+         |    }
+         |  }
+         |}"""
+    }
+    s"""package me.shadaj.scalapy.readwrite
+       |import me.shadaj.scalapy.interpreter.PyValue
+       |trait TupleReaders {
+       |${methods.mkString("\n")}
+       |}""".stripMargin
+  }
+
+  def tupleWriters: String = {
+    val methods = (2 to 22).map { n =>
+      val seqArgs = (1 to n).map(t => s"r$t.write(v._$t)").mkString(", ")
+      s"""implicit def tuple${n}Writer[${tps(n)}](implicit ${(1 to n).map(t => s"r$t: Writer[T$t]").mkString(", ")}): Writer[(${tps(n)})] = {
+         |  new Writer[(${tps(n)})] {
+         |    override def write(v: (${tps(n)})): PyValue = {
+         |      CPythonInterpreter.createTuple(Seq(${seqArgs}))
+         |    }
+         |  }
+         |}"""
+    }
+    s"""package me.shadaj.scalapy.readwrite
+       |import me.shadaj.scalapy.interpreter.{CPythonInterpreter, PyValue}
+       |trait TupleWriters {
+       |${methods.mkString("\n")}
+       |}""".stripMargin
+  }
+
+  def functionReaders: String = {
+    val methods = (0 to 22).map { n =>
+      val functionArgs = (1 to n).map(t => s"w$t.write(i$t)").mkString(", ")
+      s"""implicit def function${n}Reader[${((1 to n).map(t => s"T$t") :+ "O").mkString(", ")}](implicit ${((1 to n).map(t => s"w$t: Writer[T$t]") :+ "oReader: Reader[O]").mkString(", ")}): Reader[(${tps(n)}) => O] = {
+         |  new Reader[(${tps(n)}) => O] {
+         |    override def read(orig: PyValue) = {
+         |      (${(1 to n).map(t => s"i$t: T$t").mkString(", ")}) => {
+         |        oReader.read(CPythonInterpreter.call(orig, Seq($functionArgs), Seq()))
+         |      }
+         |    }
+         |  }
+         |}"""
+    }
+    s"""package me.shadaj.scalapy.readwrite
+       |import me.shadaj.scalapy.interpreter.{CPythonInterpreter, PyValue}
+       |trait FunctionReaders {
+       |${methods.mkString("\n")}
+       |}""".stripMargin
+  }
+
+  def functionWriters: String = {
+    val methods = (0 to 22).map { n =>
+      val seqArgs = (1 to n).map(t => s"r$t.read(args(${t - 1}))").mkString(", ")
+      s"""implicit def function${n}Writer[${((1 to n).map(t => s"T$t") :+ "O").mkString(", ")}](implicit ${((1 to n).map(t => s"r$t: Reader[T$t]") :+ "oWriter: Writer[O]").mkString(", ")}): Writer[(${tps(n)}) => O] = {
+         |  new Writer[(${tps(n)}) => O] {
+         |    override def write(v: (${tps(n)}) => O): PyValue = {
+         |      CPythonInterpreter.createLambda(args => oWriter.write(v($seqArgs)))
+         |    }
+         |  }
+         |}"""
+    }
+    s"""package me.shadaj.scalapy.readwrite
+       |import me.shadaj.scalapy.interpreter.{CPythonInterpreter, PyValue}
+       |trait FunctionWriters {
+       |${methods.mkString("\n")}
+       |}""".stripMargin
+  }
+
+  def all: Seq[(String, String)] = Seq(
+    "TupleReaders" -> tupleReaders,
+    "TupleWriters" -> tupleWriters,
+    "FunctionReaders" -> functionReaders,
+    "FunctionWriters" -> functionWriters
+  )
+}
