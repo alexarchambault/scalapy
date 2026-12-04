@@ -80,7 +80,7 @@ module.exports = {
       '@docusaurus/preset-classic',
       {
         docs: {
-          path: '../built-docs/target/mdoc',
+          path: '../out/docs/mdoc.dest/mdoc',
           sidebarPath: require.resolve('./sidebars.js'),
         },
         theme: {

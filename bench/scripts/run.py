@@ -35,16 +35,14 @@ def where(cmd):
 
 def run(cmd):
     print(">>> " + str(cmd))
-    return subp.check_output(cmd)
+    return subp.check_output(cmd, cwd=scripts_dir.parent.parent)
 
 def compile(bench, compilecmd):
-    cmd = [sbt, '-J-Xmx6G', 'benchJVM/clean', 'benchNative/clean']
-    cmd.append('set benchJVM/Compile/mainClass := Some("{}")'.format(bench))
-    cmd.append('set benchNative/Compile/mainClass := Some("{}")'.format(bench))
-    cmd.append(compilecmd)
-    return run(cmd)
+    # the benchmark main class is read by the build from SCALAPY_BENCH_MAIN
+    os.environ['SCALAPY_BENCH_MAIN'] = bench
+    return run([mill, compilecmd])
 
-sbt = where('sbt')
+mill = str(scripts_dir.parent.parent / 'mill')
 
 sizes = [2 ** x for x in range(1, 15)]
 

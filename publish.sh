@@ -6,11 +6,9 @@ openssl aes-256-cbc -K $encrypted_key -iv $encrypted_iv -in secrets.tar.enc -out
 
 tar xvf secrets.tar
 
-echo $PGP_PASSPHRASE | gpg --passphrase-fd 0 --batch --yes --import publishing-setup/private.key
+# Mill imports the key in gpg, and signs the artifacts with it
+export MILL_PGP_SECRET_BASE64="$(base64 -w0 publishing-setup/private.key)"
+export MILL_PGP_PASSPHRASE="$PGP_PASSPHRASE"
 
-export GPG_TTY=/dev/ttys000
-
-cp publishing-setup/credentials.sbt credentials.sbt
-
-sbt publishSignedAll sonaRelease
-
+# MILL_SONATYPE_USERNAME and MILL_SONATYPE_PASSWORD must hold a Sonatype Central Portal user token
+./mill mill.javalib.SonatypeCentralPublishModule/publishAll

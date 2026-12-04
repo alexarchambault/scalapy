@@ -1,6 +1,5 @@
 .idea/
 lib/
-project/project
 target/
 website/build
 website/node_modules
@@ -12,3 +11,4 @@ facadeGen/.mypy_cache
 .bsp/
 .bloop/
 **/.DS_store
+out/

@@ -18,14 +18,7 @@ jobs:
         python-version: [ "3.9", "3.10", "3.11", "3.12", "3.13", "3.14" ]
     steps:
       - uses: actions/checkout@v7
-      - name: Set up JDK
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 17
-          cache: sbt
-      - name: Set up sbt
-        uses: sbt/setup-sbt@v1
+      - uses: coursier/cache-action@v9
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
         with:
@@ -34,10 +27,10 @@ jobs:
         run: python3-config --ldflags && ls $(python3-config --prefix)/lib
         shell: bash
       - name: Test JVM and native
-        run: sbt +coreJVM/test +coreNative/test
+        run: ./mill 'core.__.test'
         shell: bash
       - name: Compile Benchmarks
-        run: sbt benchJVM/compile benchNative/compile
+        run: ./mill 'bench.__.compile'
         shell: bash
   publish:
     needs: [test]
@@ -46,18 +39,13 @@ jobs:
     - uses: actions/checkout@v7
       with:
         fetch-depth: 0
-    - name: Set up JDK
-      uses: actions/setup-java@v6
-      with:
-        distribution: temurin
-        java-version: 17
-        cache: sbt
-    - name: Set up sbt
-      uses: sbt/setup-sbt@v1
-    - name: Publish with SBT
-      run: export JAVA_OPTS="-Xmx4g" && bash ./publish.sh
+    - uses: coursier/cache-action@v9
+    - name: Publish
+      run: bash ./publish.sh
       if: github.ref == 'refs/heads/main' || github.event_name == 'release'
       env:
         encrypted_key: ${{ secrets.key }}
         encrypted_iv: ${{ secrets.iv }}
         PGP_PASSPHRASE: ${{ secrets.pgp_passphrase }}
+        MILL_SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
+        MILL_SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
