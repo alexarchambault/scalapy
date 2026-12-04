@@ -41,11 +41,10 @@ jobs:
         fetch-depth: 0
     - uses: coursier/cache-action@v9
     - name: Publish
-      run: bash ./publish.sh
+      run: ./mill mill.javalib.SonatypeCentralPublishModule/publishAll
       if: github.ref == 'refs/heads/main' || github.event_name == 'release'
       env:
-        encrypted_key: ${{ secrets.key }}
-        encrypted_iv: ${{ secrets.iv }}
-        PGP_PASSPHRASE: ${{ secrets.pgp_passphrase }}
+        MILL_PGP_SECRET_BASE64: ${{ secrets.PGP_SECRET }}
+        MILL_PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
         MILL_SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
         MILL_SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
