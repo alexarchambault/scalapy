@@ -64,7 +64,7 @@ lazy val javaOpts = python.scalapyProperties.get.map {
 javaOptions ++= javaOpts
 ```
 
-If you'd like to use [Scala Native](https://scala-native.readthedocs.io/), follow the instructions there to create a project with Scala Native `0.4.0-M2`. Then, add the following additional configuration to your SBT build to link the Python interpreter.
+If you'd like to use [Scala Native](https://scala-native.readthedocs.io/), follow the instructions there to create a project with Scala Native `0.5.x` (ScalaPy is built against `0.5.13`). Then, add the following additional configuration to your SBT build to link the Python interpreter.
 
 Manually,
 
