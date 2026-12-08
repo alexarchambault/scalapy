@@ -143,11 +143,6 @@ object core extends Module {
     def moduleDeps = Seq(macros.jvm())
     def mvnDeps = super.mvnDeps() ++ Seq(Deps.jna)
 
-    // Shared sources whose name contains "Native" are Scala Native only
-    def allSourceFiles = Task {
-      super.allSourceFiles().filterNot(_.path.last.contains("Native"))
-    }
-
     object test extends CoreTests {
       def forkArgs = Task {
         super.forkArgs() ++ Seq(s"-Djna.library.path=${pythonLibsDir()}")
