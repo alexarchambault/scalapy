@@ -29,6 +29,9 @@ jobs:
       - name: Test JVM and native
         run: ./mill 'core.__.test'
         shell: bash
+      - name: Build API docs
+        run: ./mill '{core,macros}.{jvm,native}[_].docJar'
+        shell: bash
       - name: Compile Benchmarks
         run: ./mill 'bench.__.compile'
         shell: bash
